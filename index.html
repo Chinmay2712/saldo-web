@@ -56,6 +56,7 @@ form{display:grid;gap:14px}label{display:grid;gap:5px;color:var(--dim);font-size
     <div class="col">
       <section class="panel"><h2>Spent this month</h2><div id="cats" class="stack" style="margin-top:14px"></div></section>
       <section class="panel" id="budgetPanel"><h2>Budgets</h2><div id="budgets" class="stack" style="margin-top:14px"></div></section>
+      <section class="panel" id="friendPanel"><h2>Friends</h2><div id="friends" class="stack" style="margin-top:14px"></div></section>
       <section class="panel" id="goalPanel"><h2>Savings goals</h2><div id="goals" class="stack" style="margin-top:14px"></div></section>
     </div>
     <section class="panel"><h2>Activity</h2>
@@ -74,6 +75,7 @@ form{display:grid;gap:14px}label{display:grid;gap:5px;color:var(--dim);font-size
   <label data-only="transfer">To account<select name="toAccountID"></select></label>
   <label>Date<input name="date" type="datetime-local" required></label>
   <label>Note<input name="note"></label>
+  <div id="extra" class="dim"></div>
   <div id="items" class="dim"></div>
   <button type="button" id="photo">Show receipt photo</button>
   <div id="formMsg" class="warn" role="alert"></div>

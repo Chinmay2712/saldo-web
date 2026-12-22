@@ -1,6 +1,6 @@
 // Browser companion: reads and writes the same records as the iPhone app.
 // Text from the database is only ever put on the page with textContent.
-import { balance, parseMoney } from './logic.js'
+import { adjust, balance, own, parseMoney, people } from './logic.js'
 
 const URL_ = 'https://rhdkxlcxqrwwoembfoat.supabase.co', KEY = 'sb_publishable_7SHpeahrC4udjqLij92l-w_V28wQdSv'
 const HUES = ['#3987E5', '#E0663F', '#2BA37B', '#BE8F17', '#9C6ADE', '#D85C8A', '#7F8F3A', '#1FA3B8']
@@ -73,7 +73,7 @@ const order = (a, b) => a.order - b.order || a.name.localeCompare(b.name)
 function draw() {
   const now = new Date(), start = new Date(now.getFullYear(), now.getMonth(), 1), end = new Date(now.getFullYear(), now.getMonth() + 1, 1)
   const txs = all('transaction'), accounts = all('account').sort(order), month = txs.filter(t => new Date(t.date) >= start && new Date(t.date) < end)
-  const sum = k => month.filter(t => t.kind === k).reduce((s, t) => s + t.cents, 0)
+  const sum = k => month.filter(t => t.kind === k).reduce((s, t) => s + own(t), 0)
   $('net').textContent = money(accounts.reduce((s, a) => s + balance(a, txs, now), 0))
   $('flow').textContent = `This month: ${money(sum('income'))} in, ${money(sum('expense'))} out`
   $('cards').replaceChildren(...accounts.filter(a => !a.archived).map(a => {
@@ -82,7 +82,7 @@ function draw() {
     return c
   }))
   const per = new Map()
-  for (const t of month) if (t.kind === 'expense') { const k = low(t.categoryID) || ''; per.set(k, (per.get(k) || 0) + t.cents) }
+  for (const t of month) if (t.kind === 'expense' && own(t)) { const k = low(t.categoryID) || ''; per.set(k, (per.get(k) || 0) + own(t)) }
   const cats = [...per].sort((a, b) => b[1] - a[1]), top = cats[0]?.[1] || 1
   $('cats').replaceChildren(...(cats.length ? cats.map(([id, c]) => { const k = byId('category', id); return bar(k?.name || 'No category', money(c), c / top, k ? hue(k.hue) : '#6E7F7B') }) : [el('span', { className: 'dim', textContent: 'Nothing spent yet.' })]))
   const budgets = all('budget').filter(b => b.cents > 0).sort((a, b) => !!a.categoryID - !!b.categoryID)
@@ -93,24 +93,28 @@ function draw() {
   }))
   const goals = all('goal'); $('goalPanel').hidden = !goals.length
   $('goals').replaceChildren(...goals.map(g => bar(g.name, `${money(g.savedCents)} of ${money(g.targetCents)}`, g.targetCents ? g.savedCents / g.targetCents : 0, '#D9B36C')))
+  const friends = people(txs); $('friendPanel').hidden = !friends.length
+  $('friends').replaceChildren(...friends.map(p => el('div', { className: 'row' }, el('span', { textContent: p.name }), el('span', { className: 'end num ' + (p.cents > 0 ? 'good' : 'warn'), textContent: p.cents > 0 ? 'owes you ' + money(p.cents) : 'you owe ' + money(-p.cents) }))))
   options($('fa'), accounts, 'All accounts', $('fa').value); options($('fc'), all('category').sort(order), 'All categories', $('fc').value)
   $('shops').replaceChildren(...[...new Set(txs.map(t => t.merchant).filter(Boolean))].slice(0, 200).map(m => el('option', { value: m })))
   drawList(txs)
 }
+const abroad = t => t.foreign && new Intl.NumberFormat(undefined, { style: 'currency', currency: t.foreign.currency }).format(t.foreign.cents / 100)
+const part = t => t.paidBy ? t.paidBy + ' paid' : t.shares?.length && 'your part ' + money(own(t))
 function drawList(txs = all('transaction')) {
   const q = $('q').value.toLowerCase(), fa = $('fa').value, fc = $('fc').value
   const list = txs.filter(t => (!fa || low(t.accountID) === fa || low(t.toAccountID) === fa) && (!fc || low(t.categoryID) === fc) &&
-    (!q || [t.merchant, t.note, ...(t.tags || []), ...(t.items || []).map(i => i.name), byId('category', t.categoryID)?.name].some(s => s?.toLowerCase().includes(q))))
+    (!q || [t.merchant, t.note, ...(t.tags || []), t.settles, t.paidBy, ...(t.shares || []).map(s => s.person), byId('trip', t.tripID)?.name, ...(t.items || []).map(i => i.name), byId('category', t.categoryID)?.name].some(s => s?.toLowerCase().includes(q))))
     .sort((a, b) => new Date(b.date) - new Date(a.date))
   const out = []; let last
   for (const t of list.slice(0, shown)) {
     const day = new Date(t.date).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })
     if (day !== last) { out.push(el('div', { className: 'day', textContent: day })); last = day }
     const c = byId('category', t.categoryID), sw = el('span', { className: 'sw' }); sw.style.background = c ? hue(c.hue) : '#6E7F7B'
-    const title = t.kind === 'transfer' ? 'Transfer to ' + (byId('account', t.toAccountID)?.name || 'account') : t.merchant || t.note || c?.name || 'Entry'
-    const how = { manual: 'typed', voice: 'spoken', receipt: 'scanned', recurring: 'automatic' }[t.source]
+    const title = t.kind === 'transfer' ? 'Transfer to ' + (byId('account', t.toAccountID)?.name || 'account') : t.settles ? (t.kind === 'income' ? t.settles + ' paid you back' : 'You paid ' + t.settles + ' back') : t.merchant || t.note || c?.name || 'Entry'
+    const how = { manual: 'typed', voice: 'spoken', receipt: 'scanned', recurring: 'automatic', imported: 'imported' }[t.source]
     const b = el('button', { className: 'tx row', type: 'button', onclick: () => open(t) }, sw,
-      el('span', {}, el('div', { textContent: title }), el('div', { className: 'dim', style: 'font-size:13px', textContent: [byId('account', t.accountID)?.name, c?.name, how].filter(Boolean).join(', ') })),
+      el('span', {}, el('div', { textContent: title }), el('div', { className: 'dim', style: 'font-size:13px', textContent: [abroad(t), part(t), byId('account', t.accountID)?.name, c?.name, how].filter(Boolean).join(', ') })),
       el('span', { className: 'end num ' + (t.kind === 'income' ? 'good' : t.kind === 'transfer' ? 'dim' : ''), textContent: (t.kind === 'income' ? '+' : '') + money(t.cents) }))
     out.push(b)
   }
@@ -135,6 +139,8 @@ function open(t) {
   options(F.accountID, accounts, 'None', t ? t.accountID : accounts[0]?.id); options(F.toAccountID, accounts, 'None', t?.toAccountID)
   shape(); F.categoryID.value = low(t?.categoryID) || ''
   const d = t ? new Date(t.date) : new Date(); F.date.value = new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16)
+  F.kind.disabled = !!t?.settles; F.accountID.parentElement.hidden = !!t?.paidBy
+  $('extra').textContent = t ? [abroad(t) && 'Paid ' + abroad(t) + '.', t.shares?.length && 'Split with ' + t.shares.map(s => s.person + ' (' + money(s.cents) + ')').join(', ') + '. You can change the split in the iPhone app.', t.paidBy && t.paidBy + ' paid. The amount is your part.'].filter(Boolean).join(' ') : ''
   $('items').replaceChildren(...(t?.items || []).map(i => el('div', { className: 'row' }, el('span', { textContent: i.name }), el('span', { className: 'end num', textContent: money(i.cents) }))))
   $('photo').hidden = !t?.hasReceipt; $('del').hidden = !t; $('dlg').showModal()
 }
@@ -168,7 +174,7 @@ function enter() { $('login').hidden = true; $('app').hidden = false; refresh();
     const t = { tags: [], items: [], hasReceipt: false, source: 'manual', createdAt: iso(new Date()), id: crypto.randomUUID().toUpperCase(), ...editing,
       kind, cents, date: iso(new Date(F.date.value)), merchant: kind === 'transfer' ? '' : F.merchant.value.trim(), note: F.note.value.trim(),
       accountID: up(F.accountID.value), toAccountID: kind === 'transfer' ? up(F.toAccountID.value) : undefined, categoryID: kind === 'transfer' ? undefined : up(F.categoryID.value) }
-    try { await push('transaction', t); $('dlg').close(); draw() } catch (x) { $('formMsg').textContent = 'Not saved: ' + x.message }
+    try { await push('transaction', adjust(t, editing)); $('dlg').close(); draw() } catch (x) { $('formMsg').textContent = 'Not saved: ' + x.message }
   }
   $('del').onclick = async () => { if (!confirm('Delete this entry?')) return; try { await push('transaction', editing, true); $('dlg').close(); draw() } catch (x) { $('formMsg').textContent = 'Not deleted: ' + x.message } }
   $('photo').onclick = async () => {
